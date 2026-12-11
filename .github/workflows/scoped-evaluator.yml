@@ -1,0 +1,71 @@
+name: Scoped evaluator c9b45ea synthetic check
+
+on:
+  push:
+    branches:
+      - ci/scoped-evaluator-20261211
+
+permissions: {}
+
+jobs:
+  evaluator:
+    if: github.repository == '1235357/TideTail' && github.ref == 'refs/heads/ci/scoped-evaluator-20261211'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      PYTHONNOUSERSITE: '1'
+      PYTHONPATH: ''
+      PIP_CONFIG_FILE: /dev/null
+      PIP_EXTRA_INDEX_URL: ''
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PIP_NO_INPUT: '1'
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11.11'
+          cache: ''
+      - name: Fetch exactly three pinned public files
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/tidetail-evaluator"
+          mkdir -p "$work/src/tidetail" "$work/tests"
+          echo 'Checking fixed source c9b45ea6c2be258ea4b5c8fbf6f49f4ee7d365f2, not the workflow commit.'
+          base='https://raw.githubusercontent.com/1235357/TideTail/c9b45ea6c2be258ea4b5c8fbf6f49f4ee7d365f2'
+          for path in src/tidetail/__init__.py src/tidetail/evaluate.py tests/test_evaluate.py; do
+            curl --fail --silent --show-error --location --proto '=https' --max-redirs 3 --max-time 30 "$base/$path" -o "$work/$path"
+          done
+          cd "$work"
+          sha256sum --check <<'SHA256'
+          e16645f0b52dab7d30f5fc7ce31f98a40c05284528464a6da012fde45822b8cf  src/tidetail/__init__.py
+          b71b2821bb4c7a02d0321d7f823e75438c9a464949d5ddce011982dd60c86d06  src/tidetail/evaluate.py
+          568a1fa54ea339d2d4b0c8f190dc17a1798faa5ee0e0ed4f88a9cf59371cc1f7  tests/test_evaluate.py
+          SHA256
+      - name: Install version and hash-pinned binary wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/evaluator-venv"
+          env -i HOME="$RUNNER_TEMP" PATH='/usr/bin:/bin' PIP_CONFIG_FILE=/dev/null PIP_NO_INPUT=1 PIP_DISABLE_PIP_VERSION_CHECK=1 "$RUNNER_TEMP/evaluator-venv/bin/python" -m pip install --ignore-installed --index-url https://pypi.org/simple --no-cache-dir --only-binary=:all: --require-hashes -r /dev/stdin <<'REQUIREMENTS'
+          numpy==2.1.3 --hash=sha256:bc6f24b3d1ecc1eebfbf5d6051faa49af40b03be1aaa781ebdadcbc090b4539b
+          pytest==8.3.4 --hash=sha256:50e16d954148559c9a74109af1eaf0c945ba2d8f30f0a3d3335edde19788b6f6
+          iniconfig==2.0.0 --hash=sha256:b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374
+          packaging==24.2 --hash=sha256:09abb1bccd265c01f4a3aa3f7a7db064b36514d2cba19a2f694fe6150451a759
+          pluggy==1.5.0 --hash=sha256:44e1ad92c8ca002de6377e165f3e0f1be63266ab4d554740532335b9d75ea669
+          REQUIREMENTS
+      - name: Run targeted synthetic tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/tidetail-evaluator"
+          py="$RUNNER_TEMP/evaluator-venv/bin/python"
+          clean=(env -i "HOME=$RUNNER_TEMP" 'PATH=/usr/bin:/bin' 'PYTHONPATH=src' 'PYTHONNOUSERSITE=1' 'PYTEST_DISABLE_PLUGIN_AUTOLOAD=1' 'PYTHONDONTWRITEBYTECODE=1' 'OPENBLAS_NUM_THREADS=1' 'OMP_NUM_THREADS=1')
+          "${clean[@]}" "$py" --version
+          "${clean[@]}" "$py" -c 'import numpy as n; print("NumPy", n.__version__, "longdouble maxexp", n.finfo(n.longdouble).maxexp); n.finfo(n.longdouble).maxexp > n.finfo(n.float64).maxexp or (_ for _ in ()).throw(SystemExit("wide longdouble unavailable"))'
+          "${clean[@]}" "$py" -B -m pytest -p no:cacheprovider -W error -q -rs tests/test_evaluate.py
+          "${clean[@]}" "$py" -B -O -m pytest -p no:cacheprovider -q -rs tests/test_evaluate.py
